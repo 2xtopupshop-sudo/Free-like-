@@ -194,6 +194,7 @@ section:not([hidden]){animation:fadeIn .25s ease-out}
     <div class="glass"><span class="num" id="sNeed">0</span><small>অর্ডারে রাখা লিমিট</small></div>
   </div>
   <p class="hint" style="margin-top:14px">প্রতিদিন সকাল ৬টায় লাইক নিজে থেকেই যায়। কোনোটা বাকি থাকলে নিচের বাটন চাপুন।</p>
+  <p class="hint">অ্যাপ খোলা থাকলে প্রতি ১ মিনিটে অগ্রগতি দেখে নতুন লাইক হলে নোটিফিকেশন দেবে।</p>
   <button class="btn" data-action="run">আজকের বাকি লাইক পাঠান</button>
   <button class="btn ghost" data-action="list">রিফ্রেশ</button>
 </section>
@@ -283,6 +284,26 @@ let plans = [1, 3, 7, 15, 30].map((d) => ({ name: d + " দিন", days: d, lik
 try { plans = JSON.parse(store("plans")) || plans; } catch {}
 let editPlan = -1, editId = null;
 const per = (o) => o.per || 1;
+function trackOrderProgress(orders, workerUrl) {
+  let saved = null;
+  try { saved = JSON.parse(store("progressSnapshot") || "null"); } catch {}
+  const previous = saved && saved.url === workerUrl ? saved.orders : null;
+  const current = {};
+  for (const o of orders) {
+    if (o.id == null) continue;
+    const id = String(o.id);
+    const done = Number(o.done) || 0;
+    current[id] = done;
+    if (previous && Number(previous[id]) < done && window.AndroidNotifier) {
+      const total = done * per(o) * 100;
+      window.AndroidNotifier.showLikeUpdate(
+        "লাইক পাঠানো হয়েছে",
+        (o.name || "UID " + o.uid) + ": মোট আনুমানিক " + total + " লাইক (" + done + "/" + o.days + " দিন)"
+      );
+    }
+  }
+  store("progressSnapshot", JSON.stringify({ url: workerUrl, orders: current }));
+}
 // চাইলে এখানে Worker লিংক বসিয়ে দিন, তাহলে কখনো টাইপ করতে হবে না
 const DEFAULT_URL = "https://mylike.rootpanal31.workers.dev/";
 const MASTER = "168030";
@@ -294,7 +315,11 @@ $("pin").oninput = () => {
   const v = $("pin").value;
   if (v.length < 6) { $("pinMsg").textContent = ""; return; }
   $("pin").value = "";
-  if (v === appPin()) { $("lock").hidden = true; $("pin").blur(); }
+  if (v === appPin()) {
+    $("lock").hidden = true;
+    $("pin").blur();
+    if ($("pass").value.trim()) call("list");
+  }
   else $("pinMsg").textContent = "ভুল পিন";
 };
 // অন্য অ্যাপে গিয়ে ফিরলে আবার পিন চাইবে
@@ -515,7 +540,11 @@ async function call(action, extra = {}) {
     });
     const data = await res.json();
     $("msg").textContent = data.message || "আপডেট হয়েছে";
-    if (data.orders) { all = data.orders; render(); }
+    if (data.orders) {
+      all = data.orders;
+      trackOrderProgress(data.orders, url);
+      render();
+    }
     if (data.message === "সেভ হয়েছে" && action === "edit") setEdit(null);
   } catch {
     $("msg").textContent = "সংযোগ হয়নি। অর্ডার আবার দেওয়ার আগে তালিকা দেখুন।";
@@ -607,7 +636,13 @@ document.querySelectorAll("[data-action]").forEach((b) => (b.onclick = () => {
 $("save").onclick = () => { ["url", "pass", "total", "expiry"].forEach((k) => store(k, $(k).value.trim())); render(); go(0); call("list"); };
 
 render();
-if ($("url").value && $("pass").value) call("list"); else go(4);
+if ($("url").value && $("pass").value && $("lock").hidden) call("list"); else go(4);
+setInterval(() => {
+  if (document.visibilityState === "visible" && $("lock").hidden && $("pass").value.trim() && !busy) call("list");
+}, 60000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && $("lock").hidden && $("pass").value.trim() && !busy) call("list");
+});
 </script>
 <div id="shade"></div>
 <aside id="side" aria-label="মেনু">
